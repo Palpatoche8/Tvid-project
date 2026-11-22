@@ -1,1 +1,7 @@
 videos/
+out/
+build/
+__pycache__/
+*.pgm
+*.ppm
+*.zip
