@@ -3,6 +3,7 @@ import os
 import time
 
 from yuv import read_pgm, read_flags, frame_444, to_rgb
+from deinterlace import bob
 
 
 def save_ppm(path, rgb):
@@ -16,6 +17,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("dir")  # dossier avec les N.pgm + flags.log
 parser.add_argument("--screen", action="store_true")  # A.6 afficher au lieu d'ecrire des ppm
 parser.add_argument("--fps", type=float)  # A.7 forcer la cadence
+parser.add_argument("--deint", default="bob", choices=["none", "bob"])
+parser.add_argument("--progressive", type=int)  # forcer progressive_frame
+parser.add_argument("--tff", type=int)  # forcer top_field_first
 args = parser.parse_args()
 
 nb = len([f for f in os.listdir(args.dir) if f.endswith(".pgm")])
@@ -55,8 +59,21 @@ for i in range(nb):
         skipped += 1
         continue
 
+    progressive = fl["progressive_frame"]
+    tff = fl["top_field_first"]
+    if args.progressive is not None:
+        progressive = args.progressive
+    if args.tff is not None:
+        tff = args.tff
+
     img = frame_444(y, u, v)
-    images = [(img, 2)]
+    if args.deint == "none" or progressive:
+        images = [(img, 2)]
+    else:
+        order = [0, 1] if tff else [1, 0]
+        images = []
+        for p in order:
+            images.append((bob(img, p), 1))
 
     for img, n in images:
         rgb = to_rgb(img)
