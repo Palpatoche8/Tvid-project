@@ -53,6 +53,9 @@ static vo_instance_t * output;
 static int sigint = 0;
 static int total_offset = 0;
 static int verbose = 0;
+/* TVID: journal des flags par image affichee (option -l <fichier>) */
+static FILE * flags_log = NULL;
+static int flags_frame = 0;
 
 void dump_state (FILE * f, mpeg2_state_t state, const mpeg2_info_t * info,
 		 int offset, int verbose);
@@ -145,6 +148,7 @@ static void print_usage (char ** argv)
 	     "\t-c\tuse c implementation, disables all accelerations\n"
 	     "\t-v\tverbose information about the MPEG stream\n"
 	     "\t-b\tset input buffer size, default 4096 bytes\n"
+	     "\t-l\tlog picture flags of each displayed frame to <file>\n"
 	     "\t-o\tvideo output mode\n", argv[0]);
 
     drivers = vo_drivers ();
@@ -162,7 +166,7 @@ static void handle_args (int argc, char ** argv)
     char * s;
 
     drivers = vo_drivers ();
-    while ((c = getopt (argc, argv, "hs::t:pco:vb::")) != -1)
+    while ((c = getopt (argc, argv, "hs::t:pco:vb::l:")) != -1)
 	switch (c) {
 	case 'o':
 	    for (i = 0; drivers[i].name != NULL; i++)
@@ -219,6 +223,14 @@ static void handle_args (int argc, char ** argv)
 	    }
 	    break;
 
+	case 'l':
+	    flags_log = fopen (optarg, "w");
+	    if (flags_log == NULL) {
+		fprintf (stderr, "Can not open log file %s\n", optarg);
+		exit (1);
+	    }
+	    break;
+
 	default:
 	    print_usage (argv);
 	}
@@ -263,6 +275,38 @@ static void * malloc_hook (unsigned size, mpeg2_alloc_t reason)
     if (buf && (reason == MPEG2_ALLOC_YUV || reason == MPEG2_ALLOC_CONVERTED))
         memset (buf, 0, size);
     return buf;
+}
+
+/*
+ * TVID: une ligne par image affichee, dans l'ordre d'affichage, donc
+ * alignee sur la numerotation N.pgm de la sortie pgm (ligne N <-> N.pgm).
+ * Tout vient de ce que libmpeg2 expose deja (mpeg2_info_t) :
+ *  - picture->flags : progressive_frame, top_field_first, repeat_first_field
+ *  - sequence->frame_period : en ticks 27 MHz (27e6 / ips)
+ *  - sequence->flags : progressive_sequence
+ */
+static void log_frame_flags (const mpeg2_info_t * info)
+{
+    const mpeg2_picture_t * pic = info->display_picture;
+    const mpeg2_sequence_t * seq = info->sequence;
+    static const char types[] = "?IPBD???";
+
+    if (flags_log == NULL || pic == NULL || seq == NULL)
+	return;
+    fprintf (flags_log,
+	     "frame=%d type=%c progressive_frame=%d top_field_first=%d "
+	     "repeat_first_field=%d nb_fields=%u field_pictures=%d "
+	     "progressive_sequence=%d frame_period=%u "
+	     "width=%u height=%u chroma_width=%u chroma_height=%u\n",
+	     flags_frame++, types[pic->flags & PIC_MASK_CODING_TYPE],
+	     !!(pic->flags & PIC_FLAG_PROGRESSIVE_FRAME),
+	     !!(pic->flags & PIC_FLAG_TOP_FIELD_FIRST),
+	     !!(pic->flags & PIC_FLAG_REPEAT_FIRST_FIELD),
+	     pic->nb_fields, info->display_picture_2nd != NULL,
+	     !!(seq->flags & SEQ_FLAG_PROGRESSIVE_SEQUENCE),
+	     seq->frame_period, seq->width, seq->height,
+	     seq->chroma_width, seq->chroma_height);
+    fflush (flags_log);
 }
 
 static void decode_mpeg2 (uint8_t * current, uint8_t * end)
@@ -340,6 +384,7 @@ static void decode_mpeg2 (uint8_t * current, uint8_t * end)
 	    /* draw current picture */
 	    /* might free frame buffer */
 	    if (info->display_fbuf) {
+		log_frame_flags (info);
 		if (output->draw)
 		    output->draw (output, info->display_fbuf->buf,
 				  info->display_fbuf->id);
@@ -795,6 +840,8 @@ int main (int argc, char ** argv)
     if (output->close)
 	output->close (output);
     print_fps (1);
+    if (flags_log)
+	fclose (flags_log);
     fclose (in_file);
     return 0;
 }
