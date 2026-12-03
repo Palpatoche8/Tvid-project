@@ -3,7 +3,7 @@ import os
 import time
 
 from yuv import read_pgm, read_flags, frame_444, to_rgb
-from deinterlace import bob, comb_score
+from deinterlace import bob, comb_score, adaptive
 
 
 def save_ppm(path, rgb):
@@ -17,10 +17,12 @@ parser = argparse.ArgumentParser()
 parser.add_argument("dir")  # dossier avec les N.pgm + flags.log
 parser.add_argument("--screen", action="store_true")  # A.6 afficher au lieu d'ecrire des ppm
 parser.add_argument("--fps", type=float)  # A.7 forcer la cadence
-parser.add_argument("--deint", default="bob", choices=["none", "bob"])
+parser.add_argument("--deint", default="bob", choices=["none", "bob", "adaptive"])
 parser.add_argument("--progressive", type=int)  # forcer progressive_frame
 parser.add_argument("--tff", type=int)  # forcer top_field_first
 parser.add_argument("--detect", action="store_true")  # B.6
+parser.add_argument("--threshold", type=float, default=10)  # D.1 seuil de mouvement
+parser.add_argument("--block", type=int, default=8)  # D.1 taille des zones
 args = parser.parse_args()
 
 nb = len([f for f in os.listdir(args.dir) if f.endswith(".pgm")])
@@ -49,6 +51,7 @@ t = 0
 
 count = 0
 skipped = 0
+prev = None
 
 for i in range(nb):
     y, u, v = read_pgm(f"{args.dir}/{i}.pgm")
@@ -58,6 +61,7 @@ for i in range(nb):
     if args.screen and time.time() - start > t + 2 * field_time:
         t += 2 * field_time
         skipped += 1
+        prev = None
         continue
 
     progressive = fl["progressive_frame"]
@@ -79,7 +83,11 @@ for i in range(nb):
         order = [0, 1] if tff else [1, 0]
         images = []
         for p in order:
-            images.append((bob(img, p), 1))
+            if args.deint == "bob" or prev is None:
+                images.append((bob(img, p), 1))
+            else:
+                images.append((adaptive(img, prev, p, args.threshold, args.block), 1))
+    prev = img
 
     for img, n in images:
         rgb = to_rgb(img)

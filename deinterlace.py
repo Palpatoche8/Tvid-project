@@ -20,3 +20,15 @@ def comb_score(y):
     above = y[:-2]
     below = y[2:]
     return abs(line - (above + below) / 2).mean()
+
+
+# D.1 adaptatif bob si la zone bouge, otherwise image d'origine
+def adaptive(img, prev, parity, seuil, block):
+    out = bob(img, parity)
+    diff = abs(img[:, :, 0] - prev[:, :, 0])
+    h, w = diff.shape
+    for r in range(0, h, block):
+        for c in range(0, w, block):
+            if diff[r:r + block, c:c + block].mean() < seuil:
+                out[r:r + block, c:c + block] = img[r:r + block, c:c + block]
+    return out
