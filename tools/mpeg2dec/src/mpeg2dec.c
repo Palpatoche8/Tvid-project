@@ -297,13 +297,13 @@ static void log_flags(const mpeg2_info_t *info)
     if (seq->frame_period)
         fps = 27000000.0 / seq->frame_period;
 
-    // fprintf(flags_log, "type=%c progressive_frame=%d top_field_first=%d repeat_first_field=%d progressive_sequence=%d fps=%.3f\n",
-    //         type,
-    //         (pic->flags & PIC_FLAG_PROGRESSIVE_FRAME) != 0,
-    //         (pic->flags & PIC_FLAG_TOP_FIELD_FIRST) != 0,
-    //         (pic->flags & PIC_FLAG_REPEAT_FIRST_FIELD) != 0,
-    //         (seq->flags & SEQ_FLAG_PROGRESSIVE_SEQUENCE) != 0,
-    //         fps);
+    fprintf(flags_log, "type=%c progressive_frame=%d top_field_first=%d repeat_first_field=%d progressive_sequence=%d fps=%.3f\n",
+            type,
+            (pic->flags & PIC_FLAG_PROGRESSIVE_FRAME) != 0,
+            (pic->flags & PIC_FLAG_TOP_FIELD_FIRST) != 0,
+            (pic->flags & PIC_FLAG_REPEAT_FIRST_FIELD) != 0,
+            (seq->flags & SEQ_FLAG_PROGRESSIVE_SEQUENCE) != 0,
+            fps);
 }
 
 static void decode_mpeg2 (uint8_t * current, uint8_t * end)
