@@ -27,8 +27,14 @@ def adaptive(img, prev, parity, seuil, block):
     out = bob(img, parity)
     diff = abs(img[:, :, 0] - prev[:, :, 0])
     h, w = diff.shape
+    moving = 0
+    total = 0
     for r in range(0, h, block):
         for c in range(0, w, block):
+            total += 1
             if diff[r:r + block, c:c + block].mean() < seuil:
                 out[r:r + block, c:c + block] = img[r:r + block, c:c + block]
-    return out
+            else:
+                moving += 1
+    # renvoyer aussi les zones en bob pour les logs
+    return out, moving, total
