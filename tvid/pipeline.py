@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .color import field_to_444, frame_to_444
-from .deinterlace import bob
+from .deinterlace import AdaptiveDeinterlacer, bob
 from .heuristics import FieldOrderDetector, comb_fraction
 from .flags import FrameFlags, read_flags_log
 from .pgm import list_frames, read_pgm, split_planes
@@ -80,8 +80,20 @@ def field_order(tff, rff):
     return order
 
 
+def show_mask(frame, mask):
+    """Teinte en rouge (V augmenté) les zones détectées en mouvement."""
+    frame = frame.copy()
+    full = np.repeat(mask, 2, axis=0)[:frame.shape[0]]
+    frame[..., 2] = np.where(full, np.minimum(frame[..., 2] + 60, 255), frame[..., 2])
+    return frame
+
+
 def render(frames, flags, args):
     detector = FieldOrderDetector(initial_tff=1)
+    adaptive = None
+    if args.deint == "adaptive":
+        adaptive = AdaptiveDeinterlacer(args.block_size, args.threshold, args.metric,
+                                        args.motion_planes, args.dilate, args.bob)
     for i, path in enumerate(frames):
         fl = flags[i]
         y, u, v = split_planes(read_pgm(path), fl.width or None,
@@ -91,6 +103,10 @@ def render(frames, flags, args):
 
         if args.deint == "none" or pf:
             # image progressive (ou pas de désentrelacement) : affichée telle quelle
+            if adaptive:
+                # l'adaptatif a besoin de l'historique des fields même ici
+                for parity in field_order(tff, 0):
+                    adaptive.push(field_to_444(y, u, v, parity, args.chroma_upsampling), parity)
             yield Output(frame_to_444(y, u, v, args.chroma_upsampling),
                          frame_halfperiods(tff, rff, pseq), i, label)
             continue
@@ -101,5 +117,11 @@ def render(frames, flags, args):
         for parity in field_order(tff, rff):
             if parity not in fields:
                 fields[parity] = field_to_444(y, u, v, parity, args.chroma_upsampling)
-            yield Output(bob(fields[parity], parity, args.bob), 1, i,
-                         f"{label} {'TB'[parity]}")
+            if adaptive:
+                img, mask = adaptive.process(fields[parity], parity)
+                if args.show_mask:
+                    img = show_mask(img, mask)
+                extra = f" mvt={mask.mean():.0%}"
+            else:
+                img, extra = bob(fields[parity], parity, args.bob), ""
+            yield Output(img, 1, i, f"{label} {'TB'[parity]}{extra}")

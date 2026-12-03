@@ -29,10 +29,23 @@ def parse_args(argv=None):
     g.add_argument("--no-drop", action="store_true",
                    help="ne jamais sauter d'image en cas de retard (la vidéo ralentit)")
     g = p.add_argument_group("désentrelacement")
-    g.add_argument("--deint", choices=["none", "bob"], default="bob",
+    g.add_argument("--deint", choices=["none", "bob", "adaptive"], default="bob",
                    help="désentrelaceur pour les images entrelacées (défaut bob)")
     g.add_argument("--bob", choices=["dup", "interp"], default="interp",
                    help="bob : duplication ou interpolation des lignes manquantes")
+    g = p.add_argument_group("désentrelaceur adaptatif (--deint adaptive)")
+    g.add_argument("--block-size", type=int, default=8,
+                   help="taille des blocs en lignes/colonnes de field (défaut 8)")
+    g.add_argument("--threshold", type=float, default=8.0,
+                   help="seuil immobile/mouvement, en niveaux 0-255 (défaut 8)")
+    g.add_argument("--metric", choices=["mad", "max"], default="mad",
+                   help="mad : différence absolue moyenne du bloc ; max : différence max")
+    g.add_argument("--motion-planes", choices=["y", "yuv"], default="y",
+                   help="mesure du mouvement sur la luma seule ou sur Y+U+V")
+    g.add_argument("--dilate", type=int, default=0,
+                   help="étend le mouvement aux N blocs voisins (défaut 0)")
+    g.add_argument("--show-mask", action="store_true",
+                   help="teinte en rouge les zones traitées en bob")
     g = p.add_argument_group("forçage des flags MPEG-2 ('flags' = valeur du flux)")
     g.add_argument("--progressive-frame", choices=["flags", "0", "1", "detect"],
                    default="flags", help="detect : détection de peigne (B.6)")

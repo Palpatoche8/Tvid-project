@@ -411,3 +411,100 @@ fausserait la mesure).
 - Ne calculer le détecteur d'ordre que sur une bande centrale de l'image pour
   aller 4x plus vite (`FieldOrderDetector.update`).
 - Combiner avec l'adaptatif (partie D) : `--heuristic --deint adaptive`.
+
+---
+
+## 8. Désentrelaceur adaptatif spatial (D) — partie de Lancelot
+
+Options : `--deint adaptive`, `--block-size`, `--threshold`, `--metric mad|max`,
+`--motion-planes y|yuv`, `--dilate`, `--show-mask` (zones en bob teintées en rouge).
+Code : `AdaptiveDeinterlacer` dans `tvid/deinterlace.py`, appelé par `render`.
+
+### Principe (dans l'ordre de l'énoncé)
+Pour chaque field courant F(t), de parité p :
+1. **découpage** de F(t) en blocs `block x block` (en lignes de field, donc
+   `block` de large sur `2*block` de haut dans l'image) ;
+2. **mesure** du mouvement entre F(t) et le field de **même parité**
+   précédent F(t-2). Même parité = mêmes lignes de l'image : on peut comparer
+   pixel à pixel sans se soucier du décalage d'une ligne. (Comparer F(t) et
+   F(t-1) mesurerait aussi la différence spatiale entre lignes paires et
+   impaires : tout contour horizontal paraîtrait "en mouvement".)
+3. bloc **en mouvement** (métrique > seuil) → lignes manquantes interpolées
+   (bob) : pas de peigne, mais demi-résolution verticale ;
+4. bloc **immobile** → lignes manquantes copiées depuis le field précédent
+   F(t-1), de parité opposée (weave) : pleine résolution verticale, et c'est
+   exact puisque rien n'a bougé.
+Les lignes du field courant sont toujours recopiées telles quelles. La chroma
+suit la décision prise sur la luma (même masque sur les 3 plans en 4:4:4).
+
+```python
+diff   = |F(t) - F(t-2)|[..., Y]                       # même parité
+metric = mean(diff par bloc)          # ou max avec --metric max
+moving = metric > seuil
+out[p::2]   = F(t)                                     # lignes existantes
+out[1-p::2] = where(moving, bob(F(t))[1-p::2], F(t-1)) # lignes manquantes
+```
+
+### Choix et variantes envisagées
+**Métrique** — *A. SAD moyen par bloc* (retenue, `--metric mad`) : robuste au
+bruit (une moyenne sur 64 pixels lisse le bruit de compression).
+*B. Différence max* (`--metric max`) : détecte un petit objet dans un grand
+bloc, mais un seul pixel bruité suffit à basculer en bob → seuil à monter
+(~30). *C. Comptage de pixels > seuil* : intermédiaire, deux seuils à régler.
+
+**Plans** — *luma seule* (retenue, `--motion-planes y`) : le mouvement se voit
+sur la luma, la chroma 4:2:0 est moins résolue et plus bruitée.
+*Y+U+V* (`--motion-planes yuv`) : utile seulement pour un objet coloré de même
+luminance que le fond (rare).
+
+**Taille des blocs** — 8 (retenue) : assez fin pour suivre un contour d'objet ;
+16 = moins de calcul mais grandes zones de bob autour des objets ; 4 = plus de
+blocs isolés qui clignotent bob/weave d'un field à l'autre.
+
+**Transitions entre blocs** — *A. coupure franche* (retenue, `--dilate 0`).
+*B. dilatation* (`--dilate 1`) : un bloc voisin d'un bloc en mouvement passe
+aussi en bob, pour attraper les bords d'objet sous le seuil. *C. masque
+progressif* (mélange pondéré bob/weave selon la métrique, en rampe entre
+seuil bas et seuil haut) : pas de frontière visible, un paramètre de plus.
+
+**Seuil** — 8 niveaux (sur 255) en SAD moyen : au-dessus du bruit de
+compression typique (2-4), en dessous d'un vrai mouvement.
+
+### Mesures (flux de test : grille fixe de lignes fines + objet qui bouge)
+| réglage | image entière | bande de l'objet |
+|---|---|---|
+| bob | 12.6 dB | 13.0 dB |
+| adaptatif bloc 8, mad, seuil 8, dilate 0 (défaut) | **27.8 dB** | **21.6 dB** |
+| idem dilate 1 | 25.4 dB | 20.6 dB |
+| bloc 16 (dilate 1) | 23.6 dB | 19.8 dB |
+| seuil 1 (tout en bob ou presque) | 19.9 dB | 16.7 dB |
+| seuil 40 | 26.3 dB | 20.9 dB |
+
+La grille fixe est restituée en pleine résolution (le bob la floute et la
+fait scintiller), l'objet en mouvement reste sans peigne. La dilatation, que
+j'avais d'abord mise par défaut, *dégrade* ce test (elle remet en bob la
+grille fixe autour de l'objet) : défaut passé à 0. **À revérifier à l'œil
+sur ctv.ts** (bords des personnages qui bougent : apparition de peignes ?).
+
+Vitesse : ~10 ms par field en 720x576 ; avec la conversion matricielle, le
+lecteur tient 50 fields/s (96 sorties affichées, 0 sautée sur le flux de test).
+
+**Pour l'oral** : savoir dire pourquoi on compare F(t) à F(t-2) et pas
+F(t-1) (point 2 ci-dessus), pourquoi le weave est *exact* sur une zone
+immobile (les deux fields sont deux moitiés de la même image fixe), et
+pourquoi le gain est maximal sur les **zones fixes très détaillées** : textes,
+logos de chaîne, bandeaux, décors (c'est la question D.2).
+
+**Pistes pour le modifier**
+- Masque progressif (variante C des transitions) : remplacer le `np.where`
+  de `AdaptiveDeinterlacer.process` par `alpha * bob + (1 - alpha) * weave`
+  avec `alpha = clip((metric - s1) / (s2 - s1), 0, 1)`.
+- Vérifier aussi le mouvement du field opposé (F(t-1) vs F(t-3)), puisque
+  c'est lui qu'on recopie en weave : garder un historique de 2 fields par
+  parité dans `self.last`.
+- Si c'est trop lent sur une autre machine : `numba.njit` sur une boucle
+  explicite par bloc (calcul de la métrique + copie des lignes) dans
+  `tvid/deinterlace.py`, ou réduire le coût de `field_to_444` en ne
+  calculant le mouvement que sur Y avant de convertir la chroma.
+- Remplacer le bob des zones en mouvement par un ELA (interpolation selon les
+  contours) : c'est l'idée de base de yadif / du mode "X" de vlc.
