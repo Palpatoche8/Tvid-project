@@ -3,3 +3,4 @@ out/
 *.pgm
 *.ppm
 build/
+__pycache__/
