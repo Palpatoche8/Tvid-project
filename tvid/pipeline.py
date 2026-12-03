@@ -12,6 +12,7 @@ import numpy as np
 
 from .color import field_to_444, frame_to_444
 from .deinterlace import bob
+from .heuristics import FieldOrderDetector, comb_fraction
 from .flags import FrameFlags, read_flags_log
 from .pgm import list_frames, read_pgm, split_planes
 
@@ -36,15 +37,24 @@ def load_stream(directory):
     return frames, flags
 
 
-def _pick(cli_value, flag_value):
-    """Option de forçage : 'flags' = valeur du flux, sinon '0' / '1'."""
-    return flag_value if cli_value == "flags" else int(cli_value)
+def _pick(cli_value, flag_value, detected=None):
+    """'flags' = valeur du flux, 'detect' = heuristique, sinon '0' / '1' forcé."""
+    if cli_value == "flags":
+        return flag_value
+    if cli_value == "detect":
+        return detected
+    return int(cli_value)
 
 
-def resolve_flags(fl, args):
-    """Flags effectivement utilisés pour une image (flux ou forcés en CLI)."""
-    pf = _pick(args.progressive_frame, fl.progressive_frame)
-    tff = _pick(args.tff, fl.top_field_first)
+def resolve_flags(fl, args, y, detector):
+    """Flags effectivement utilisés pour une image (flux, forcés ou détectés)."""
+    detected_pf = detected_tff = None
+    if args.progressive_frame == "detect":
+        detected_pf = int(comb_fraction(y) <= args.comb_threshold)
+    if args.tff == "detect":
+        detected_tff = detector.update(y)
+    pf = _pick(args.progressive_frame, fl.progressive_frame, detected_pf)
+    tff = _pick(args.tff, fl.top_field_first, detected_tff)
     rff = _pick(args.rff, fl.repeat_first_field)
     # progressive_sequence n'a de sens que si l'image est traitée comme progressive
     pseq = fl.progressive_sequence if pf else 0
@@ -71,11 +81,12 @@ def field_order(tff, rff):
 
 
 def render(frames, flags, args):
+    detector = FieldOrderDetector(initial_tff=1)
     for i, path in enumerate(frames):
         fl = flags[i]
         y, u, v = split_planes(read_pgm(path), fl.width or None,
                                fl.chroma_height or None)
-        pf, tff, rff, pseq = resolve_flags(fl, args)
+        pf, tff, rff, pseq = resolve_flags(fl, args, y, detector)
         label = f"#{i} {fl.type} pf={pf} tff={tff} rff={rff}"
 
         if args.deint == "none" or pf:

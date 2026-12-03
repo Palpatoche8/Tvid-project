@@ -329,3 +329,81 @@ que dans un des deux fields.
   premier field.
 - Option `--deint weave-check` qui affiche le field courant en noir/blanc et
   l'autre en couleur, pour voir l'ordre des fields à l'œil.
+
+---
+
+## 7. Option heuristique pour un flux mal signalé (B.6) — partie de Lancelot
+
+Contexte : quand l'encodeur déclare `progressive_sequence = 1` (donc toutes
+les images `progressive_frame = 1`) alors que le contenu est entrelacé, un
+lecteur conforme à la norme n'a aucune raison de désentrelacer : on voit des
+peignes sur tout ce qui bouge. Et en `progressive_sequence = 1`,
+`top_field_first` ne décrit plus l'ordre des fields (il sert, avec
+`repeat_first_field`, à répéter l'image 2 ou 3 fois) : on ne connaît donc
+même pas l'ordre des fields.
+
+Options : `--heuristic` (= `--progressive-frame detect --tff detect`),
+`--comb-threshold`, et le forçage manuel `--progressive-frame 0 --tff 0|1`.
+
+**Variante A — forçage manuel** (déjà là : `--progressive-frame 0 --tff 1`)
++ zéro code, parfait pour expérimenter − il faut connaître l'ordre des fields,
+et un flux qui mélange vrai progressif et entrelacé (pubs, inserts) sera
+désentrelacé partout (perte de résolution verticale sur le vrai progressif).
+
+**Variante B — détection de peigne par image + ordre des fields d'après le
+mouvement** (retenue : `--heuristic`, `tvid/heuristics.py`)
+1. *Peigne* (`comb_fraction`) : pour chaque ligne, on compare l'écart avec les
+   lignes voisines de l'**autre** field (`inter`) et avec les lignes voisines
+   du **même** field (`intra`). Sur une image progressive ils sont du même
+   ordre ; sur une image entrelacée qui bouge, `inter >> intra`. On compte
+   les blocs 16x16 où `inter > 10` et `inter > 2 * intra` ; au-delà de
+   `--comb-threshold` (0.2 % des blocs) l'image est traitée comme entrelacée.
+   Une image entrelacée **immobile** n'a pas de peigne : elle est affichée
+   telle quelle, ce qui est justement le bon résultat (weave parfait).
+2. *Ordre des fields* (`FieldOrderDetector`) : avec l'image précédente
+   (Tp, Bp) et la courante (T, B), si c'est top first alors Bp et T sont
+   consécutifs dans le temps (Tp et B sont à 3 fields d'écart), et
+   inversement. On compare `|Bp - T|` et `|Tp - B|` (fields remis à pleine
+   hauteur avec leur décalage de parité), on lisse sur quelques images.
+```python
+inter = |Y[r] - (Y[r-1] + Y[r+1]) / 2|      # voisines de l'autre field
+intra = |Y[r] - (Y[r-2] + Y[r+2]) / 2|      # voisines du même field
+peigne = mean_bloc(inter) > 10  and  mean_bloc(inter) > 2 * mean_bloc(intra)
+score  = 0.8 * score + 0.2 * (|Tp - B| - |Bp - T|)   # > 0 : top first
+```
++ s'adapte image par image, aucune connaissance préalable du flux
+− seuils empiriques ; un contenu à fines rayures horizontales peut déclencher
+un faux positif (sans gravité : il est alors désentrelacé en bob).
+
+**Variante C — se fier à `top_field_first` même en progressive_sequence**
+Hypothèse : l'encodeur a recopié l'ordre des fields de la source dans `tff`.
++ trivial − en `progressive_sequence = 1`, la norme impose `tff = 0` quand
+`rff = 0` : si le flux respecte ça, l'info est perdue. **À vérifier sur
+cnn.ts** avec `--stats` (le tff varie-t-il ?).
+
+**Pourquoi B** : c'est la seule qui ne demande pas de deviner à la main.
+Validée sur deux flux fabriqués exprès (contenu entrelacé top first et
+bottom first, encodés avec `progressive_sequence = 1`, `tff = 0`) :
+
+| flux | flags du flux | forcé tff=1 | forcé tff=0 | `--heuristic` |
+|---|---|---|---|---|
+| contenu top first | 23.8 dB (peignes) | **25.1** | 20.9 | **25.1** |
+| contenu bottom first | 23.7 dB (peignes) | 21.1 | **25.1** | **25.1** |
+
+(PSNR vs la source 50p ; l'heuristique trouve à chaque fois le bon choix.)
+
+**Pour l'oral** : savoir expliquer pourquoi le mauvais ordre des fields est
+**pire** que pas de désentrelacement du tout (le mouvement va en avant-arrière
+50 fois par seconde), et pourquoi le test d'ordre compare des fields de
+parité opposée remis à pleine hauteur (sinon le décalage d'une ligne
+fausserait la mesure).
+
+**Pistes pour le modifier**
+- Exposer `min_level` et `ratio` de `comb_fraction` en options
+  (`tvid/heuristics.py`, `tvid.py`) et les régler sur cnn.ts.
+- Décision par scène plutôt que par image (vote sur les N dernières images) :
+  évite qu'une image peu animée bascule seule en progressif, dans
+  `resolve_flags` (`tvid/pipeline.py`).
+- Ne calculer le détecteur d'ordre que sur une bande centrale de l'image pour
+  aller 4x plus vite (`FieldOrderDetector.update`).
+- Combiner avec l'adaptatif (partie D) : `--heuristic --deint adaptive`.

@@ -20,6 +20,9 @@ def parse_args(argv=None):
     p.add_argument("input", help="dossier contenant N.pgm (+ flags.log)")
     p.add_argument("--out", choices=["ppm", "screen"], default="ppm")
     p.add_argument("--ppm-dir", help="dossier des .ppm (défaut <input>/ppm)")
+    p.add_argument("--stats", action="store_true",
+                   help="n'affiche rien : résume les flags par plages d'images, avec "
+                        "le peigne et l'ordre des fields mesurés sur le contenu")
     g = p.add_argument_group("cadence (affichage écran)")
     g.add_argument("--fps", type=float,
                    help="force la cadence en images/s (prioritaire sur frame_period)")
@@ -31,11 +34,17 @@ def parse_args(argv=None):
     g.add_argument("--bob", choices=["dup", "interp"], default="interp",
                    help="bob : duplication ou interpolation des lignes manquantes")
     g = p.add_argument_group("forçage des flags MPEG-2 ('flags' = valeur du flux)")
-    g.add_argument("--progressive-frame", choices=["flags", "0", "1"], default="flags")
-    g.add_argument("--tff", choices=["flags", "0", "1"], default="flags",
-                   help="top_field_first : ordre des fields")
+    g.add_argument("--progressive-frame", choices=["flags", "0", "1", "detect"],
+                   default="flags", help="detect : détection de peigne (B.6)")
+    g.add_argument("--tff", choices=["flags", "0", "1", "detect"], default="flags",
+                   help="top_field_first : ordre des fields ; detect : d'après le mouvement (B.6)")
     g.add_argument("--rff", choices=["flags", "0", "1"], default="flags",
                    help="repeat_first_field")
+    g.add_argument("--heuristic", action="store_true",
+                   help="flux mal signalé (B.6) : --progressive-frame detect --tff detect")
+    g.add_argument("--comb-threshold", type=float, default=0.002,
+                   help="fraction de blocs en peigne au-delà de laquelle l'image "
+                        "est traitée comme entrelacée (défaut 0.002)")
     g = p.add_argument_group("conversion YUV -> RGB")
     g.add_argument("--yuv-matrix", choices=["bt601", "bt709"], default="bt601")
     g.add_argument("--full-range", action="store_true",
@@ -80,9 +89,43 @@ def play_screen(stream, args, fps, first_size):
           f"{elapsed:.2f} s ({shown / max(elapsed, 1e-9):.2f} affichages/s)")
 
 
+def print_stats(frames, flags, args):
+    """Résumé par plages d'images consécutives ayant les mêmes flags.
+
+    comb  = fraction moyenne de blocs en peigne (0 = aucun effet de peigne),
+    ordre = ordre des fields estimé sur le mouvement (T = top first, B = bottom first).
+    """
+    from tvid.heuristics import FieldOrderDetector, comb_fraction
+    from tvid.pgm import read_pgm, split_planes
+    det = FieldOrderDetector()
+    rows = []
+    for i, (path, fl) in enumerate(zip(frames, flags)):
+        y, _, _ = split_planes(read_pgm(path), fl.width or None, fl.chroma_height or None)
+        key = (fl.progressive_sequence, fl.progressive_frame, fl.top_field_first,
+               fl.repeat_first_field, fl.frame_period, y.shape)
+        rows.append((key, comb_fraction(y), "BT"[det.update(y)], fl.type))
+    print("images      pseq pf tff rff frame_period taille     comb  ordre mesuré  types")
+    start = 0
+    for i in range(1, len(rows) + 1):
+        if i == len(rows) or rows[i][0] != rows[start][0]:
+            (pseq, pf, tff, rff, fp, shape), chunk = rows[start][0], rows[start:i]
+            comb = sum(r[1] for r in chunk) / len(chunk)
+            order = "".join(r[2] for r in chunk)
+            order = order if len(order) <= 12 else order[:6] + "…" + order[-5:]
+            types = "".join(r[3] for r in chunk)
+            types = types if len(types) <= 16 else types[:15] + "…"
+            print(f"{start:5d}-{i - 1:<5d} {pseq:4d} {pf:2d} {tff:3d} {rff:3d} {fp:12d} "
+                  f"{shape[1]}x{shape[0]:<5d} {comb:5.3f} {order:13s} {types}")
+            start = i
+
+
 def main(argv=None):
     args = parse_args(argv)
+    if args.heuristic:
+        args.progressive_frame = args.tff = "detect"
     frames, flags = load_stream(args.input)
+    if args.stats:
+        return print_stats(frames, flags, args)
     fps, source = choose_fps(args.fps, flags)
     print(f"{len(frames)} images, cadence {fps:.3f} ips ({source})")
     stream = render(frames, flags, args)
