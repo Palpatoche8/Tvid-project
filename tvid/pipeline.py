@@ -10,7 +10,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .color import frame_to_444
+from .color import field_to_444, frame_to_444
+from .deinterlace import bob
 from .flags import FrameFlags, read_flags_log
 from .pgm import list_frames, read_pgm, split_planes
 
@@ -35,10 +36,59 @@ def load_stream(directory):
     return frames, flags
 
 
+def _pick(cli_value, flag_value):
+    """Option de forçage : 'flags' = valeur du flux, sinon '0' / '1'."""
+    return flag_value if cli_value == "flags" else int(cli_value)
+
+
+def resolve_flags(fl, args):
+    """Flags effectivement utilisés pour une image (flux ou forcés en CLI)."""
+    pf = _pick(args.progressive_frame, fl.progressive_frame)
+    tff = _pick(args.tff, fl.top_field_first)
+    rff = _pick(args.rff, fl.repeat_first_field)
+    # progressive_sequence n'a de sens que si l'image est traitée comme progressive
+    pseq = fl.progressive_sequence if pf else 0
+    return pf, tff, rff, pseq
+
+
+def frame_halfperiods(tff, rff, pseq):
+    """Durée d'une image affichée telle quelle, en demi-périodes (norme MPEG-2).
+
+    progressive_sequence = 0 : rff répète le 1er field -> 3 fields au lieu de 2.
+    progressive_sequence = 1 : rff (+tff) répète l'image : 1, 2 ou 3 images.
+    """
+    if pseq:
+        return 2 * (1 + rff * (1 + tff))
+    return 2 + rff
+
+
+def field_order(tff, rff):
+    """Parités des fields dans l'ordre d'affichage (0 = top, 1 = bottom)."""
+    order = [0, 1] if tff else [1, 0]
+    if rff:                          # repeat_first_field : le 1er field est ré-affiché
+        order.append(order[0])
+    return order
+
+
 def render(frames, flags, args):
     for i, path in enumerate(frames):
         fl = flags[i]
         y, u, v = split_planes(read_pgm(path), fl.width or None,
                                fl.chroma_height or None)
-        yield Output(frame_to_444(y, u, v, args.chroma_upsampling), 2, i,
-                     f"#{i} {fl.type}")
+        pf, tff, rff, pseq = resolve_flags(fl, args)
+        label = f"#{i} {fl.type} pf={pf} tff={tff} rff={rff}"
+
+        if args.deint == "none" or pf:
+            # image progressive (ou pas de désentrelacement) : affichée telle quelle
+            yield Output(frame_to_444(y, u, v, args.chroma_upsampling),
+                         frame_halfperiods(tff, rff, pseq), i, label)
+            continue
+
+        # Image entrelacée : 2 (ou 3) sorties, une par field, dans l'ordre
+        # donné par top_field_first, chacune affichée une demi-période.
+        fields = {}
+        for parity in field_order(tff, rff):
+            if parity not in fields:
+                fields[parity] = field_to_444(y, u, v, parity, args.chroma_upsampling)
+            yield Output(bob(fields[parity], parity, args.bob), 1, i,
+                         f"{label} {'TB'[parity]}")

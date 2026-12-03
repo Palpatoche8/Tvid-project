@@ -25,6 +25,17 @@ def parse_args(argv=None):
                    help="force la cadence en images/s (prioritaire sur frame_period)")
     g.add_argument("--no-drop", action="store_true",
                    help="ne jamais sauter d'image en cas de retard (la vidéo ralentit)")
+    g = p.add_argument_group("désentrelacement")
+    g.add_argument("--deint", choices=["none", "bob"], default="bob",
+                   help="désentrelaceur pour les images entrelacées (défaut bob)")
+    g.add_argument("--bob", choices=["dup", "interp"], default="interp",
+                   help="bob : duplication ou interpolation des lignes manquantes")
+    g = p.add_argument_group("forçage des flags MPEG-2 ('flags' = valeur du flux)")
+    g.add_argument("--progressive-frame", choices=["flags", "0", "1"], default="flags")
+    g.add_argument("--tff", choices=["flags", "0", "1"], default="flags",
+                   help="top_field_first : ordre des fields")
+    g.add_argument("--rff", choices=["flags", "0", "1"], default="flags",
+                   help="repeat_first_field")
     g = p.add_argument_group("conversion YUV -> RGB")
     g.add_argument("--yuv-matrix", choices=["bt601", "bt709"], default="bt601")
     g.add_argument("--full-range", action="store_true",

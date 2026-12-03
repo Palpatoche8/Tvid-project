@@ -243,3 +243,89 @@ pourquoi le seuil de saut est d'une image (2 demi-périodes) et pas zéro
   sub-milliseconde (`Clock.wait` dans `tvid/output.py`) et mesurer la gigue.
 - Si on prend trop de retard en adaptatif : calculer les images dans un thread
   (file `queue.Queue` de taille 3) pendant que le thread principal attend.
+
+---
+
+## 6. Désentrelaceur bob (A.10) — partie de Lancelot
+
+Options : `--deint none|bob`, `--bob dup|interp`, et forçage des flags
+`--progressive-frame flags|0|1`, `--tff flags|0|1`, `--rff flags|0|1`.
+
+### Ce que fait le bob, pas à pas (`render` dans `tvid/pipeline.py`)
+1. Pour chaque image : si `progressive_frame == 1` (ou `--deint none`), on
+   l'affiche telle quelle pendant 2 demi-périodes (3 si `repeat_first_field`,
+   ou 2/4/6 si `progressive_sequence`, cf. `frame_halfperiods`).
+2. Sinon on sort **un field par sortie**, dans l'ordre donné par
+   `top_field_first` (`field_order`) : `[top, bottom]` si tff=1,
+   `[bottom, top]` sinon, `+ [premier]` si `repeat_first_field`.
+   Chaque sortie dure 1 demi-période → 50 sorties/s pour un flux 25 ips.
+3. Chaque field est extrait en yuv444 à demi-hauteur (`field_to_444`),
+   puis remis à pleine hauteur (`bob` → `resample_2x(field, parity)`).
+
+### Les deux subtilités à savoir défendre
+- **Décalage vertical selon la parité** : la ligne k du field est la ligne
+  image `2k + parity`. Le bottom field est donc une ligne image plus bas que
+  le top. On reconstruit avec `offset = parity`. Sans ça, l'image saute d'une
+  ligne de haut en bas 50 fois par seconde (scintillement des contours horizontaux).
+- **Chroma 4:2:0 entrelacée** : la chroma est entrelacée elle aussi
+  (ligne chroma paire → top field, impaire → bottom). On prend donc
+  `U[parity::2]` comme pour Y. Dans le field, la chroma n'est pas au milieu
+  de deux lignes luma comme en progressif (0.5) mais à 0.25 (top) ou 0.75
+  (bottom) ligne de field (position normalisée MPEG-2 : ligne image 0.5 pour
+  le top, 2.5 pour le bottom). `field_to_444` dans `tvid/color.py`.
+
+**Variante A — duplication de lignes** (`--bob dup`)
+```python
+out[2k + parity] = out[2k + parity + 1] = field[k]   # (bord : ligne 0 du bottom = field[0])
+```
++ trivial, aucun flou − contours en escalier, la ligne dupliquée n'est pas
+au même endroit selon la parité : le décalage d'une ligne reste visible
+(scintillement vertical plus fort).
+
+**Variante B — interpolation linéaire** (retenue, défaut `--bob interp`)
+```python
+out[2k + parity] = field[k]                          # lignes existantes : copiées
+out[2k + parity + 1] = (field[k] + field[k + 1]) / 2 # lignes manquantes : moyenne
+```
+Implémenté par `resample_2x(field, offset=parity, axis=0)`, la même fonction
+que pour la chroma : la ligne k du field est en position `2k + parity`.
++ lignes manquantes au bon endroit, moins de scintillement, coût négligeable
+− légère perte de netteté verticale (inhérente au bob)
+
+**Variante C — interpolation orientée contours (ELA)**
+Pour chaque pixel manquant, on cherche la direction (−1, 0, +1 pixel) où
+`|haut[x+d] - bas[x-d]|` est minimale et on moyenne dans cette direction.
++ diagonales beaucoup moins crénelées (Jaggies1 !) − 3x plus de calcul, plus de code.
+
+**Pourquoi B** : meilleur compromis simplicité / qualité. Mesuré sur un flux de
+test fabriqué depuis une mire 50p (on connaît l'image attendue pour chaque field) :
+
+| sortie | PSNR vs source 50p |
+|---|---|
+| bob interp, bon ordre des fields | 25.1 dB |
+| bob dup, bon ordre | 24.7 dB |
+| pas de désentrelacement (`--deint none`) | 23.8 dB |
+| bob, ordre inversé (`--tff 0` sur un flux tff) | 20.8 dB |
+| bob sans décalage de parité (test manuel) | 25.0 dB |
+
+Le décalage chroma 0.25/0.75 n'a pas pu être validé par ce test (la mire
+ffmpeg n'a pas une chroma entrelacée MPEG-2 réelle) : **à vérifier à l'œil**
+sur les contours colorés de Jaggies1 / pendulum, en comparant avec
+`--chroma-upsampling dup`.
+
+**Pour l'oral** : un bob ne « répare » rien, il affiche chaque field au bon
+moment et au bon endroit. La résolution verticale est divisée par 2 mais la
+résolution temporelle est doublée (50 images/s), donc le mouvement est fluide.
+C'est pour ça que `bw_numbers.m2v` clignote : un détail d'une ligne n'existe
+que dans un des deux fields.
+
+**Pistes pour le modifier**
+- Implémenter la variante C (ELA) comme `--bob ela` : nouvelle fonction dans
+  `tvid/deinterlace.py`, appelée depuis `render` (`tvid/pipeline.py`).
+- Désentrelacer uniquement la luma et faire la chroma en duplication pour
+  gagner du temps : `field_to_444` / `bob`.
+- Gérer les *field pictures* (deux pictures par image, colonne
+  `field_pictures=1` du log) : vérifier que les flags pris sont bien ceux du
+  premier field.
+- Option `--deint weave-check` qui affiche le field courant en noir/blanc et
+  l'autre en couleur, pour voir l'ordre des fields à l'œil.
