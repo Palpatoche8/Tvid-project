@@ -138,3 +138,108 @@ saturés : ffmpeg interpole la chroma autrement).
   (`time python3 tvid.py ...`).
 - Gérer le rapport d'aspect pixel (`pixel_width/height` du sequence header,
   16:9 anamorphique) en redimensionnant à l'affichage.
+
+---
+
+## 4. Architecture de l'app et sortie ppm / écran (A.6)
+
+**Variante A — un seul script** : tout dans `tvid.py`.
++ un fichier à lire − devient un mur de 500 lignes avec bob + adaptatif.
+
+**Variante B — petits modules + générateur** (retenue)
+```
+tvid.py            CLI, boucle de lecture (ppm ou écran)
+tvid/pgm.py        lecture pgm, découpage Y/U/V
+tvid/flags.py      lecture flags.log, choix de la cadence
+tvid/color.py      rééchantillonnage chroma, YUV -> RGB
+tvid/deinterlace.py bob, adaptatif
+tvid/heuristics.py détection de peigne / ordre des fields (B.6)
+tvid/pipeline.py   render() : pgm -> Output(yuv, durée) dans l'ordre d'affichage
+tvid/output.py     PpmSink, ScreenSink (pygame), Clock
+```
+`render()` est un générateur qui produit des `Output(yuv, halfperiods, ...)`.
+Les deux sorties consomment le même flux : ppm ignore la durée, l'écran s'en
+sert pour la cadence. Le désentrelaceur ne connaît pas la sortie.
++ chaque fichier fait une chose, on peut tester une étape seule dans un REPL
+− il faut suivre le flux à travers 3-4 fichiers
+
+**Variante C — pipeline par processus** (mpeg2dec `pgmpipe` | tvid)
++ pas de fichiers intermédiaires − plus dur à déboguer, il faut quand même
+le flags.log à côté.
+
+**Affichage pygame** : `pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB")`
+puis `blit` + `flip` (pas de transposition, contrairement à `surfarray`).
+Barre de titre = numéro d'image, type, flags, cadence (utile pour B.4).
+
+**Pistes pour le modifier**
+- Agrandir la fenêtre (x2) pour mieux voir les artefacts : `pg.transform.scale`
+  dans `ScreenSink.show` (`tvid/output.py`), option `--zoom`.
+- Pas à pas image par image (touche flèche droite en pause) dans
+  `ScreenSink.poll` : très utile pour analyser les parties B et C.
+- Mettre en cache les RGB pour rejouer en boucle sans recalculer.
+
+---
+
+## 5. Gestion de la cadence (A.7, A.9) — partie de Lancelot
+
+Priorité de la cadence (`choose_fps` dans `tvid/flags.py`) :
+`--fps` en CLI > `27e6 / frame_period` lu dans flags.log > 25 ips.
+
+L'unité de temps du lecteur est la **demi-période** (durée d'un field) :
+une image progressive dure 2 demi-périodes (3 avec `repeat_first_field`),
+un field désentrelacé en bob dure 1 demi-période. Ainsi la cadence double
+naturellement en bob (50 sorties/s pour un flux à 25 ips) sans cas particulier.
+
+**Variante A — `sleep(1/fps)` après chaque image**
+```python
+for img in images:
+    show(img)
+    time.sleep(1 / fps)
+```
++ 3 lignes − le temps de calcul et d'affichage s'ajoute à chaque image : à 10 ms
+de calcul et 25 ips, la vidéo tourne à 20 ips. L'erreur s'accumule (dérive).
+
+**Variante B — horloge absolue avec rattrapage** (retenue)
+```python
+t0 = perf_counter(); ticks = 0
+for out in stream:
+    deadline = t0 + ticks * halfperiod
+    if perf_counter() - deadline > 2 * halfperiod:   # > 1 image de retard
+        ticks += out.halfperiods; continue          # on saute (drop)
+    rgb = convert(out)                               # calcul AVANT l'attente
+    sleep(max(0, deadline - perf_counter()))
+    show(rgb); ticks += out.halfperiods
+```
+Chaque image vise une date absolue `t0 + n * période` : un retard ponctuel
+n'est pas propagé, l'image suivante est simplement affichée sans attendre.
+Si on a plus d'une image de retard, on saute des sorties (on économise la
+conversion RGB et l'affichage) : la vidéo reste synchrone avec le temps réel,
+comme un vrai lecteur (qui doit rester synchrone avec le son).
+`--no-drop` désactive le saut : on affiche tout, la vidéo ralentit.
++ pas de dérive, comportement d'un vrai lecteur, testable (stats en fin de lecture)
+− un peu plus de code ; `time.sleep` a une précision ~1 ms (suffisant à 50 Hz)
+
+**Variante C — synchro sur le rafraîchissement écran (vsync)**
+`pygame.display.set_mode(..., vsync=1)` et compter les rafraîchissements.
++ aucun déchirement d'image − dépend de l'écran (60 Hz ≠ 25/50 Hz → saccades
+3:2 de toute façon), pas portable, pas de contrôle de la cadence demandée.
+
+**Pourquoi B** : c'est la seule qui respecte vraiment la cadence quand le
+calcul prend du temps (bob et adaptatif). Testé (pilote SDL "dummy") :
+48 images à 25 ips en 1.91 s (attendu 47/25 = 1.88 s + 1re image) ;
+`--fps 100` sur un flux de 28 images → 18 affichées, 10 sautées.
+
+**Pour l'oral** : savoir expliquer pourquoi le calcul est fait *avant*
+l'attente (on convertit pendant le temps qu'on aurait passé à dormir), et
+pourquoi le seuil de saut est d'une image (2 demi-périodes) et pas zéro
+(sinon la moindre gigue de l'ordonnanceur ferait sauter des images).
+
+**Pistes pour le modifier**
+- Rendre le seuil de saut configurable (`--drop-threshold` en ms) dans
+  `play_screen` (`tvid.py`).
+- Afficher en direct le retard et le nombre d'images sautées dans la barre de
+  titre (`clock.late()` dans `play_screen`).
+- Remplacer le dernier ms de `sleep` par une attente active pour une précision
+  sub-milliseconde (`Clock.wait` dans `tvid/output.py`) et mesurer la gigue.
+- Si on prend trop de retard en adaptatif : calculer les images dans un thread
+  (file `queue.Queue` de taille 3) pendant que le thread principal attend.
