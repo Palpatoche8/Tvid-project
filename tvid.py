@@ -74,7 +74,7 @@ for i in range(nb):
 
     img = frame_444(y, u, v)
     if args.deint == "none" or progressive:
-        images = [(img, 2)]
+        images = [(img, 3 if fl["repeat_first_field"] else 2)]
     else:
         order = [0, 1] if tff else [1, 0]
         images = []
