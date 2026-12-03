@@ -21,3 +21,8 @@ Format par élément : date · variantes envisagées · variante retenue · qui 
 ## 2026-12-03 — Compilation de mpeg2dec
 - Constat : dans `tools/mpeg2dec` poussé, `configure` n'est pas exécutable et le dossier `.auto/` manque (`configure: error: cannot find install-sh`).
 - Contournement testé (copie hors dépôt) : `autoreconf -fi && ./configure && make` → compile, `src/mpeg2dec -o pgm` fonctionne sur un flux de test généré par ffmpeg.
+
+## 2026-12-03 — Désentrelaceur bob (A.10)
+- Retenue : bob par interpolation linéaire verticale (`tvid/deinterlace.py`), réutilise `field_to_444` (chroma placée à 0.25 / 0.75 dans le field) puis `resample_2x` avec offset = parité. Seules les images `progressive_frame=0` sont désentrelacées, dans l'ordre `top_field_first` ; chaque field dure 1 demi-période.
+- Options : `--deinterlace none|bob` (défaut bob), `--force-progressive 0|1`, `--force-tff 0|1` (conseil de l'énoncé, utile pour B et C).
+- Tests (pendulum.m2v, 533 images entrelacées TFF) : 1066 ppm en bob ; les lignes du field sont conservées à l'identique et les lignes manquantes sont la moyenne de leurs voisines ; le field top montre « O », le bottom « K ». À l'écran (pilote dummy) : 641 affichées, 425 sautées en 17.8 s — la conversion Python est trop lente pour 59.94 sorties/s, la durée totale est respectée.

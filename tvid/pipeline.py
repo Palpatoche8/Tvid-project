@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .color import frame_to_444
+from .deinterlace import deinterlace
 from .flags import FrameFlags, read_flags_log
 from .pgm import list_frames, read_pgm, split_planes
 
@@ -40,5 +40,6 @@ def render(frames, flags, args):
         fl = flags[i]
         y, u, v = split_planes(read_pgm(path), fl.width or None,
                                fl.chroma_height or None)
-        yield Output(frame_to_444(y, u, v, args.chroma_upsampling), 2, i,
-                     f"#{i} {fl.type}")
+        # 1 image décodée -> 1 image (progressive) ou 2 fields (bob)
+        for yuv, halfperiods, name in deinterlace(y, u, v, fl, args):
+            yield Output(yuv, halfperiods, i, f"#{i} {fl.type} {name}")
