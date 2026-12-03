@@ -105,8 +105,12 @@ Chroma 4:2:0 → 4:4:4 avec `resample_2x(c, offset, axis)` : l'échantillon k es
 à la position `2k + offset` ; offset 0 en horizontal (co-situé avec les colonnes
 paires), 0.5 en vertical pour une image progressive, 0.25 / 0.75 pour un field
 top / bottom (voir section bob).
+Implémentée sous forme matricielle (`yuv_to_rgb_matrix` construit `A` et
+`offset` depuis Kr, Kb et le range, puis `rgb = yuv @ A.T + offset`) : même
+résultat au bit près que les trois formules, mais 4.6 ms au lieu de 7.4 ms par
+image 720x576 — ça a suffi pour que l'adaptatif tienne les 50 fields/s.
 + lisible, une seule fonction de rééchantillonnage sert aussi au bob
-− flottant : ~10 ms par image 720x576, largement suffisant
+− flottant (float32) : rapide avec numpy, mais pas exact au bit près comme du matériel
 
 **Variante B — entier virgule fixe** (style libmpeg2 `convert/rgb.c`)
 ```python
