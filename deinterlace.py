@@ -11,3 +11,12 @@ def bob(img, parity):
         below = img[r + 1] if r < h - 1 else img[r - 1]
         out[r] = (above + below) / 2
     return out
+
+
+# B.6 peigne avec chaque ligne loin de la moyenne de ses 2 voisines
+def comb_score(y):
+    y = y.astype(np.float32)
+    line = y[1:-1]
+    above = y[:-2]
+    below = y[2:]
+    return abs(line - (above + below) / 2).mean()

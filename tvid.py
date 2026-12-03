@@ -3,7 +3,7 @@ import os
 import time
 
 from yuv import read_pgm, read_flags, frame_444, to_rgb
-from deinterlace import bob
+from deinterlace import bob, comb_score
 
 
 def save_ppm(path, rgb):
@@ -20,6 +20,7 @@ parser.add_argument("--fps", type=float)  # A.7 forcer la cadence
 parser.add_argument("--deint", default="bob", choices=["none", "bob"])
 parser.add_argument("--progressive", type=int)  # forcer progressive_frame
 parser.add_argument("--tff", type=int)  # forcer top_field_first
+parser.add_argument("--detect", action="store_true")  # B.6
 args = parser.parse_args()
 
 nb = len([f for f in os.listdir(args.dir) if f.endswith(".pgm")])
@@ -65,6 +66,11 @@ for i in range(nb):
         progressive = args.progressive
     if args.tff is not None:
         tff = args.tff
+
+    # B.6
+    # seuil calibre : CNN progressive >= 3.54, film CTV <= 3.35
+    if args.detect and progressive and comb_score(y) > 3.5:
+        progressive = 0
 
     img = frame_444(y, u, v)
     if args.deint == "none" or progressive:
