@@ -44,3 +44,10 @@ Détail des variantes, mesures et pistes dans `VARIANTES.md` (numéro de section
 
 ## Non vérifié (à faire par l'équipe)
 - Aucune observation sur les vraies vidéos (absentes du conteneur), ni comparaison vlc, ni affichage sur un vrai écran : voir la fin du `README.md` et les marques **[hypothèse]** de `REPONSES.md`.
+
+## 2026-12-03 — Vérification sous Windows
+- Demande (Thomas) : un script de vérification Python qui tourne sous Windows (PowerShell), décode les vrais flux, logge flags / frame_period / progressive_sequence / PID, et écrit tout dans `out/verif.txt` pour l'envoyer à Claude.
+- Fait par Claude : `scripts/verif.py` (17 tests automatiques sur flux synthétiques + analyse des vrais flux + commandes pour l'examen visuel) ; scripts shell remplacés par `scripts/decode.py` et `scripts/make_test_streams.py` ; `tools/bin/mpeg2dec.exe` compilé par compilation croisée mingw-w64 (non testé sous Windows : Wine indisponible).
+- Choix techniques : décodage via `mpeg2dec -o pgmpipe` lu au fil de l'eau (analyse de flux longs sans écrire tous les pgm, 250 gardés par flux) ; vérification croisée des flags avec `ffprobe -show_frames` ; si mpeg2dec ne marche pas, l'analyse ffprobe reste disponible.
+- Testé (Linux) : 17/17 OK ; décodage d'un flux de 2900 images sans blocage.
+- `REPONSES.md` : tableau d'état ; toutes les valeurs propres aux vrais flux marquées **NON VÉRIFIÉ** en attendant `out/verif.txt`.
