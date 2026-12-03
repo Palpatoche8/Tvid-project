@@ -386,7 +386,7 @@ Hypothèse : l'encodeur a recopié l'ordre des fields de la source dans `tff`.
 cnn.ts** avec `--stats` (le tff varie-t-il ?).
 
 **Pourquoi B** : c'est la seule qui ne demande pas de deviner à la main.
-Validée (`scripts/make_test_streams.sh` + `scripts/psnr.py`) sur deux flux fabriqués exprès (contenu entrelacé top first et
+Validée (`python scripts/make_test_streams.py` + `scripts/psnr.py`) sur deux flux fabriqués exprès (contenu entrelacé top first et
 bottom first, encodés avec `progressive_sequence = 1`, `tff = 0`) :
 
 | flux | flags du flux | forcé tff=1 | forcé tff=0 | `--heuristic` |
@@ -471,7 +471,7 @@ seuil bas et seuil haut) : pas de frontière visible, un paramètre de plus.
 compression typique (2-4), en dessous d'un vrai mouvement.
 
 ### Mesures (flux de test : grille fixe de lignes fines + objet qui bouge)
-Reproduire : `scripts/make_test_streams.sh`, puis `python3 tvid.py out/test/grid --deint adaptive --ppm-dir out/test/g` et `python3 scripts/psnr.py out/test/g out/test/grid50.rgb --to 60` (sorties 20 à 59).
+Reproduire : `python scripts/make_test_streams.py`, puis `python3 tvid.py out/test/grid --deint adaptive --ppm-dir out/test/g` et `python3 scripts/psnr.py out/test/g out/test/grid50.rgb --to 60` (sorties 20 à 59).
 | réglage | image entière | bande de l'objet |
 |---|---|---|
 | bob | 12.6 dB | 13.0 dB |

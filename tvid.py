@@ -103,33 +103,14 @@ def play_screen(stream, args, fps, first_size):
 
 
 def print_stats(frames, flags, args):
-    """Résumé par plages d'images consécutives ayant les mêmes flags.
-
-    comb  = fraction moyenne de blocs en peigne (0 = aucun effet de peigne),
-    ordre = ordre des fields estimé sur le mouvement (T = top first, B = bottom first).
-    """
-    from tvid.heuristics import FieldOrderDetector, comb_fraction
+    """Résumé des flags par plages d'images + peigne et ordre des fields mesurés."""
+    from tvid.analysis import Analyzer, summarize
     from tvid.pgm import read_pgm, split_planes
-    det = FieldOrderDetector()
-    rows = []
-    for i, (path, fl) in enumerate(zip(frames, flags)):
+    an = Analyzer(args.comb_threshold)
+    for path, fl in zip(frames, flags):
         y, _, _ = split_planes(read_pgm(path), fl.width or None, fl.chroma_height or None)
-        key = (fl.progressive_sequence, fl.progressive_frame, fl.top_field_first,
-               fl.repeat_first_field, fl.frame_period, y.shape)
-        rows.append((key, comb_fraction(y), "BT"[det.update(y)], fl.type))
-    print("images      pseq pf tff rff frame_period taille     comb  ordre mesuré  types")
-    start = 0
-    for i in range(1, len(rows) + 1):
-        if i == len(rows) or rows[i][0] != rows[start][0]:
-            (pseq, pf, tff, rff, fp, shape), chunk = rows[start][0], rows[start:i]
-            comb = sum(r[1] for r in chunk) / len(chunk)
-            order = "".join(r[2] for r in chunk)
-            order = order if len(order) <= 12 else order[:6] + "…" + order[-5:]
-            types = "".join(r[3] for r in chunk)
-            types = types if len(types) <= 16 else types[:15] + "…"
-            print(f"{start:5d}-{i - 1:<5d} {pseq:4d} {pf:2d} {tff:3d} {rff:3d} {fp:12d} "
-                  f"{shape[1]}x{shape[0]:<5d} {comb:5.3f} {order:13s} {types}")
-            start = i
+        an.add(y)
+    print("\n".join(summarize(flags[:len(frames)], an)))
 
 
 def main(argv=None):
